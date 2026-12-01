@@ -21,9 +21,9 @@ def sign_in_via_modal(page, live_server):
     page.click("#login-modal-button")
     modal = page.locator("#login-modal")
     expect(modal).to_be_visible()
-    modal.locator("#id_username").fill(USERNAME)
-    modal.locator("#id_password").fill(PASSWORD)
-    modal.locator("#login-button").click()
+    modal.locator("#login-modal-username").fill(USERNAME)
+    modal.locator("#login-modal-password").fill(PASSWORD)
+    modal.locator("#login-modal-submit").click()
 
 
 @pytest.fixture
@@ -36,9 +36,9 @@ def logged_in(page, live_server, user, problems):
 
 def test_home(live_server, page, problems):
     page.goto(f"{live_server.url}/")
-    expect(page.locator(".fs-3", has_text="Welcome")).to_be_visible()
+    expect(page.locator("#home-title")).to_have_text("Parseus")
     expect(page.locator(".navbar-brand .parseus-brand-title")).to_have_text("Parseus")
-    links = page.locator(".card-link")
+    links = page.locator(".parseus-home-card")
     expect(links.first).to_be_visible()
 
     # Follow a feature link from the home page.
@@ -51,8 +51,8 @@ def test_home(live_server, page, problems):
 
 def test_login_page(live_server, page, user, problems):
     page.goto(f"{live_server.url}/login/")
-    form = page.locator(".loginBox form")
-    expect(page.locator(".loginBox h3")).to_have_text("Sign in here")
+    form = page.locator(".parseus-login-page-card form")
+    expect(page.locator(".parseus-login-page-card h1")).to_have_text("Sign in here")
     expect(form).to_be_visible()
 
     form.locator("#id_username").fill(USERNAME)
@@ -68,7 +68,7 @@ def test_login_page(live_server, page, user, problems):
 
 def test_login_page_redirects_home(live_server, page, user):
     page.goto(f"{live_server.url}/login/")
-    form = page.locator(".loginBox form")
+    form = page.locator(".parseus-login-page-card form")
     form.locator("#id_username").fill(USERNAME)
     form.locator("#id_password").fill(PASSWORD)
     form.locator("button[type=submit]").click()
@@ -84,15 +84,15 @@ def test_login_modal(live_server, page, user, problems):
     expect(modal.locator("#login-modal-title")).to_have_text("Welcome back to Parseus")
 
     # Wrong password: stays anonymous, message shown inline.
-    modal.locator("#id_username").fill(USERNAME)
-    modal.locator("#id_password").fill("wrong")
-    modal.locator("#login-button").click()
+    modal.locator("#login-modal-username").fill(USERNAME)
+    modal.locator("#login-modal-password").fill("wrong")
+    modal.locator("#login-modal-submit").click()
     expect(modal.locator("#loginMessage")).to_have_text("Invalid credentials.")
     expect(page.locator("#login-modal-button")).to_be_visible()
 
     # Correct password: page reloads logged in.
-    modal.locator("#id_password").fill(PASSWORD)
-    modal.locator("#login-button").click()
+    modal.locator("#login-modal-password").fill(PASSWORD)
+    modal.locator("#login-modal-submit").click()
     expect(page.locator(".parseus-user-name")).to_have_text(USERNAME)
     expect(page.locator(ERROR_TOAST)).to_have_count(0)
     assert not problems, problems

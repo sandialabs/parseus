@@ -1,33 +1,40 @@
-// Gets status of database connection
-export function getDatabaseStatus() {
-  // Don't poll from a backgrounded tab; the visibilitychange handler in
-  // base.html refreshes immediately when the tab becomes visible again.
-  if (document.hidden) return;
+// Site-wide behaviour for every page (loaded from base.html as a module).
+//
+// Runs after the document is parsed. Each feature looks up its own elements and
+// does nothing when they are absent, because base.html renders only the parts
+// that apply to the visitor: the settings modal and datastore status for signed
+// in users, the sign-in modal for anonymous ones.
+//
+// The toast* helpers and `bootstrap` are page globals from classic scripts.
 
-  const url = "/database/status/";
-  fetch(url, {
-    method: "POST",
-    headers: {
-      "X-CSRFToken": $("input[name=csrfmiddlewaretoken]").val(),
-    },
-  })
-    .then((response) => {
-      if (response.status !== 200) {
-        throw new Error("Network response was not ok");
-      }
-      return response.json();
-    })
-    .then((data) => {
-      updateDatastoreStatus(data.status == true);
-    })
-    .catch((error) => {
-      console.error(
-        "There was a problem with the fetch operation:",
-        error.message
-      );
-      updateDatastoreStatus(false, "Status unavailable");
-    });
+const csrfToken =
+  document.querySelector('meta[name="csrf-token"]')?.content ?? "";
+
+// Swap a button's content for a spinner + label. Returns a function that
+// restores the original content. Labels are static strings, never user input.
+function setButtonBusy(button, label) {
+  const original = button.innerHTML;
+  button.disabled = true;
+  button.innerHTML = `
+    <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+    <span role="status">${label}</span>
+  `;
+  return () => {
+    button.disabled = false;
+    button.innerHTML = original;
+  };
 }
+
+// ---------------------------------------------------------------------------
+// Datastore status (signed-in users)
+// ---------------------------------------------------------------------------
+
+const POLL_INTERVAL_MS = 10000;
+const STATUS_TIMEOUT_MS = 8000;
+
+const userButton = document.getElementById("user-console-button");
+const statusUrl = userButton?.dataset.statusUrl;
+let statusController = null;
 
 // Last status that was written to the DOM. Re-applying an identical state would
 // remove and re-add the status classes, which restarts the CSS animations on the
@@ -35,219 +42,254 @@ export function getDatabaseStatus() {
 let lastRenderedStatus = null;
 
 function updateDatastoreStatus(isOnline, labelOverride = null) {
-  const userButton = document.getElementById("user-console-button");
   const statusDot = document.getElementById("user-icon");
   const statusText = document.getElementById("database-status-text");
-
-  if (!userButton || !statusDot) {
-    return;
-  }
+  if (!userButton || !statusDot) return;
 
   const statusClass = isOnline ? "is-datastore-online" : "is-datastore-offline";
-  const statusLabel = labelOverride || (isOnline ? "Datastore live" : "Datastore offline");
+  const statusLabel =
+    labelOverride || (isOnline ? "Datastore live" : "Datastore offline");
 
-  if (lastRenderedStatus === `${statusClass}|${statusLabel}`) {
-    return;
+  const rendered = `${statusClass}|${statusLabel}`;
+  if (lastRenderedStatus === rendered) return;
+  lastRenderedStatus = rendered;
+
+  for (const element of [userButton, statusDot]) {
+    element.classList.remove("is-datastore-online", "is-datastore-offline");
+    element.classList.add(statusClass);
   }
-  lastRenderedStatus = `${statusClass}|${statusLabel}`;
-
-  userButton.classList.remove("is-datastore-online", "is-datastore-offline");
-  statusDot.classList.remove("is-datastore-online", "is-datastore-offline");
-
-  userButton.classList.add(statusClass);
-  statusDot.classList.add(statusClass);
   userButton.setAttribute("aria-label", `User menu. ${statusLabel}.`);
+  if (statusText) statusText.textContent = statusLabel;
 
-  if (statusText) {
-    statusText.textContent = statusLabel;
+  // The home page repeats the status in its hero (home.html); same poll, no extra request.
+  const homeStatus = document.querySelector("[data-home-status]");
+  if (homeStatus) {
+    homeStatus.classList.toggle("is-online", isOnline);
+    homeStatus.classList.toggle("is-offline", !isOnline);
+    const homeText = homeStatus.querySelector("[data-home-status-text]");
+    if (homeText) homeText.textContent = statusLabel;
   }
 }
 
-// Login modal
-export function login_modal() {
-  const loginModal = new bootstrap.Modal("#login-modal");
-  loginModal.show();
+// Gets status of the datastore connection. A newer request supersedes one that
+// is still in flight, so slow responses can never pile up or land out of order.
+async function getDatabaseStatus() {
+  // Don't poll from a backgrounded tab; the visibilitychange handler below
+  // refreshes immediately when the tab becomes visible again.
+  if (document.hidden || !statusUrl) return;
+
+  statusController?.abort();
+  const controller = new AbortController();
+  statusController = controller;
+  const timeout = setTimeout(() => controller.abort(), STATUS_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(statusUrl, {
+      method: "POST",
+      headers: { "X-CSRFToken": csrfToken },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`Status request failed (${response.status})`);
+    const data = await response.json();
+    updateDatastoreStatus(data.status === true);
+  } catch (error) {
+    // A superseded request is aborted on purpose; the newer one reports.
+    if (statusController !== controller) return;
+    console.error("Datastore status check failed:", error.message);
+    updateDatastoreStatus(false, "Status unavailable");
+  } finally {
+    clearTimeout(timeout);
+    if (statusController === controller) statusController = null;
+  }
 }
 
-// General settings modal
-export function settings_modal() {
-  bootstrap.Modal.getOrCreateInstance("#settings-modal").show();
+if (statusUrl) {
+  getDatabaseStatus();
+  setInterval(getDatabaseStatus, POLL_INTERVAL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) getDatabaseStatus();
+  });
 }
 
-// Activate tooltips
-const tooltipTriggerList = document.querySelectorAll(
-  '[data-bs-toggle="tooltip"]'
-);
-[...tooltipTriggerList].forEach(
-  (tooltipTriggerEl) => new bootstrap.Tooltip(tooltipTriggerEl)
-);
+// ---------------------------------------------------------------------------
+// Settings modal: datastore form (signed-in users)
+// ---------------------------------------------------------------------------
 
-// Display a message to the user
-function displayMessage(message) {
-  const message_type = message[0];
-  const message_value = message[1];
-  switch (message_type) {
+const elasticForm = document.getElementById("elastic-form");
+
+// Display a server message, given as a [type, text] pair.
+function displayMessage([type, text]) {
+  switch (type) {
     case "error":
-      toastError(message_value, 5000);
+      toastError(text, 5000);
       break;
     case "success":
-      toastSuccess(message_value, 5000);
+      toastSuccess(text, 5000);
       break;
     case "warning":
-      toastWarning(message_value, 5000);
+      toastWarning(text, 5000);
       break;
     default:
-      toastInfo(message_value, 5000);
+      toastInfo(text, 5000);
   }
 }
 
-// handle elastic modal form submission
-function handleElasticSave(event) {
+function clearValidation(form) {
+  form.classList.remove("was-validated");
+  form
+    .querySelectorAll(".is-valid, .is-invalid")
+    .forEach((element) => element.classList.remove("is-valid", "is-invalid"));
+  form
+    .querySelectorAll(".invalid-feedback")
+    .forEach((element) => (element.textContent = ""));
+}
+
+// Apply a 400 response of the form {field: [{message, code}, ...]}.
+function showFieldErrors(form, errors) {
+  for (const [name, fieldErrors] of Object.entries(errors)) {
+    const message = fieldErrors?.[0]?.message ?? "Invalid value.";
+    const field = form.elements.namedItem(name);
+    const feedback = document.getElementById(`elastic-${name}-invalid`);
+    if (!field && !feedback) {
+      // A form-level error with nowhere to render inline.
+      toastError(message, 5000);
+      continue;
+    }
+    if (feedback) feedback.textContent = message;
+    field?.classList.add("is-invalid");
+  }
+  // Mark every other visible field valid.
+  form
+    .querySelectorAll(
+      "input:not(.is-invalid):not([type=hidden]), select:not(.is-invalid)"
+    )
+    .forEach((element) => element.classList.add("is-valid"));
+}
+
+async function handleElasticSave(event) {
   event.preventDefault();
-  const form = document.getElementById("elastic-form");
-  // Validate inputs
+  const form = elasticForm;
+
   if (!form.checkValidity()) {
-    $(form).addClass("was-validated");
+    form.classList.add("was-validated");
     return;
   }
+  clearValidation(form);
 
-  // Form is valid
-  $(form).removeClass("was-validated");
-  $("#elastic-form input, #elastic-form select").removeClass("is-valid is-invalid");
-  $("#elastic-form .invalid-feedback").html("");
-
-  // Disable button and make it a spinner
-  let saveButton = $("#elastic-form-save");
-  const saveButtonDefault = saveButton.html();
-  saveButton.attr("disabled", true);
-  saveButton.html(`
-        <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-        <span role="status">Checking connection...</span>
-    `);
-  // Submit form
-  $.ajax({
-    method: "POST",
-    url: "/database/",
-    data: $(form).serialize(),
-    timeout: 10000,
-    success: (data, textStatus, jqXHR) => {
-      if (data.messages.length > 0) {
-        data.messages.forEach(function (message) {
-          displayMessage(message);
-        });
-      } else {
-        toastSuccess("Saved Datastore settings", 3000);
-        bootstrap.Modal.getOrCreateInstance("#settings-modal").hide();
-        getDatabaseStatus();
-        // Clear password field
-        $("#id_datastore_password, #opensearch-password").val("");
-        // Remove validation from fields
-        $("#elastic-form input, #elastic-form select").removeClass("is-valid is-invalid");
-      }
-
-      // Work around a Bootstrap modal backdrop that can be left behind.
-      const backdrop = document.querySelector(".modal-backdrop");
-      if (backdrop) {
-        backdrop.remove();
-      }
-    },
-    error: (jqXHR, textStatus, errorThrown) => {
-      let status = jqXHR.status;
-      if (status == 400) {
-        // bad request, update fields with error messages
-        let response = JSON.parse(jqXHR.responseText);
-        Object.keys(response).forEach((k) => {
-          const message = response[k][0]["message"];
-          const invalidMessage = $(`#elastic-${k}-invalid`);
-          const field = $(`#elastic-${k}, #id_${k}, [name='${k}']`).first();
-
-          // set invalid text
-          invalidMessage.html(message);
-          // mark field invalid
-          field.addClass("is-invalid");
-          // mark other fields valid (ignoring hidden fields)
-          $("#elastic-form input:not(.is-invalid):not([type=hidden]), #elastic-form select:not(.is-invalid)").addClass(
-            "is-valid"
-          );
-        });
-      } else {
-        // other error
-        toastError(`Error ${status}: ${errorThrown}`, 5000);
-      }
-    },
-    complete: () => {
-      // reset button
-      saveButton.attr("disabled", false);
-      saveButton.html(saveButtonDefault);
-    },
-  });
-}
-
-function toggleOpenseachInput() {
-  const checkbox = document.getElementById("id_datastore_authenticate");
-  const inputs = document.querySelectorAll(
-    "#opensearch-group input[type=text], #opensearch-group input[type=password]"
-  );
-  inputs.forEach((input) => {
-    input.disabled = !checkbox.checked;
-  });
-  document.getElementById("os-username").hidden = !checkbox.checked;
-  document.getElementById("os-password").hidden = !checkbox.checked;
-}
-
-function submitLogin(event) {
-  event.preventDefault();
-  const loginButton = document.getElementById("login-button");
-  const loginMessage = document.getElementById("loginMessage");
-  const loginButtonDefault = loginButton.innerHTML;
-
-  loginButton.disabled = true;
-  loginButton.innerHTML = `
-    <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-    <span role="status">Unlocking workspace...</span>
-  `;
-  loginMessage.innerText = "";
-
-  const formData = new FormData(this);
-
-  fetch("/login/modal/", {
-    method: "POST",
-    body: formData,
-    headers: {
-      "X-Requested-With": "XMLHttpRequest",
-    },
-  })
-    .then((response) => response.json())
-    .then((data) => {
-      if (data.success) {
-        window.location.reload();
-      } else {
-        loginMessage.innerText = data.message;
-        loginButton.disabled = false;
-        loginButton.innerHTML = loginButtonDefault;
-      }
-    })
-    .catch((error) => {
-      console.error("Error:", error);
-      loginMessage.innerText = "Something interrupted the sign-in handshake. Please try again.";
-      loginButton.disabled = false;
-      loginButton.innerHTML = loginButtonDefault;
+  const restoreButton = setButtonBusy(event.currentTarget, "Checking connection...");
+  try {
+    const response = await fetch(form.action, {
+      method: "POST",
+      headers: { "X-CSRFToken": csrfToken },
+      body: new URLSearchParams(new FormData(form)),
+      signal: AbortSignal.timeout(10000),
     });
+
+    if (response.status === 400) {
+      // Bad request: put the field errors next to their inputs.
+      showFieldErrors(form, await response.json());
+      return;
+    }
+    if (!response.ok) {
+      toastError(`Error ${response.status}: ${response.statusText}`, 5000);
+      return;
+    }
+
+    const data = await response.json();
+    if (data.messages.length > 0) {
+      data.messages.forEach(displayMessage);
+      return;
+    }
+    toastSuccess("Saved Datastore settings", 3000);
+    bootstrap.Modal.getOrCreateInstance("#settings-modal").hide();
+    getDatabaseStatus();
+    // Never leave the password sitting in the form.
+    const password = form.elements.namedItem("datastore_password");
+    if (password) password.value = "";
+  } catch (error) {
+    const reason =
+      error.name === "TimeoutError" ? "the request timed out" : error.message;
+    toastError(`Error saving datastore settings: ${reason}`, 5000);
+  } finally {
+    restoreButton();
+  }
 }
 
-// Set active link
-$(".nav-link")
-  .filter((i, element) => element.pathname == window.location.pathname)
-  .addClass("active");
+// The username/password fields only apply when authentication is switched on.
+function toggleAuthFields() {
+  const enabled = document.getElementById("id_datastore_authenticate").checked;
+  document
+    .querySelectorAll(
+      "#opensearch-group input[type=text], #opensearch-group input[type=password]"
+    )
+    .forEach((input) => (input.disabled = !enabled));
+  document.getElementById("os-username").hidden = !enabled;
+  document.getElementById("os-password").hidden = !enabled;
+}
 
-// Set event listeners and run functions when module is imported
+if (elasticForm) {
+  document
+    .getElementById("id_datastore_authenticate")
+    .addEventListener("change", toggleAuthFields);
+  document
+    .getElementById("elastic-form-save")
+    .addEventListener("click", handleElasticSave);
+  toggleAuthFields();
+}
+
+// ---------------------------------------------------------------------------
+// Sign-in modal (anonymous visitors)
+// ---------------------------------------------------------------------------
+
+async function submitLogin(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const loginMessage = document.getElementById("loginMessage");
+  const restoreButton = setButtonBusy(
+    document.getElementById("login-modal-submit"),
+    "Unlocking workspace..."
+  );
+  loginMessage.textContent = "";
+
+  let reloading = false;
+  try {
+    const response = await fetch(form.action, {
+      method: "POST",
+      body: new FormData(form),
+      headers: { "X-Requested-With": "XMLHttpRequest" },
+    });
+    const data = await response.json();
+    if (data.success) {
+      // Keep the busy state on screen until the reload replaces the page.
+      reloading = true;
+      window.location.reload();
+    } else {
+      loginMessage.textContent = data.message;
+    }
+  } catch (error) {
+    console.error("Sign-in failed:", error);
+    loginMessage.textContent =
+      "Something interrupted the sign-in handshake. Please try again.";
+  } finally {
+    if (!reloading) restoreButton();
+  }
+}
+
+const signInForm = document.getElementById("sign-in-form");
+if (signInForm) {
+  signInForm.addEventListener("submit", submitLogin);
+  // Put the cursor in the first field as soon as the modal is usable.
+  document
+    .getElementById("login-modal")
+    .addEventListener("shown.bs.modal", () =>
+      document.getElementById("login-modal-username").focus()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Tooltips
+// ---------------------------------------------------------------------------
+
 document
-  .getElementById("sign-in-form")
-  .addEventListener("submit", submitLogin);
-document
-  .getElementById("id_datastore_authenticate")
-  .addEventListener("change", toggleOpenseachInput);
-document
-  .getElementById("elastic-form-save")
-  .addEventListener("click", handleElasticSave);
-toggleOpenseachInput();
+  .querySelectorAll('[data-bs-toggle="tooltip"]')
+  .forEach((element) => bootstrap.Tooltip.getOrCreateInstance(element));

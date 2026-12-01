@@ -1,0 +1,494 @@
+/* Home page (templates/home.html). Loaded only on that page.
+ *
+ * Gradients are allowed here but only static ones, painted once: a single soft
+ * glow behind the hero, a faint top-to-bottom tint on each card and a one-pixel
+ * highlight along a card's top edge. No backdrop-filter, no shadows and no
+ * JavaScript of its own. Motion: colour changes, a small arrow nudge, a one-time
+ * fade-up of the cards on load, and the hero's square wave sliding sideways
+ * forever with the sprite hopping along it and swapping feet. The wave, hop and
+ * fade-up use transform/opacity only (compositor); the feet use a stepped
+ * clip-path on a 32px image. All of it is off under prefers-reduced-motion.
+ *
+ * Each card has its own pastel (--accent, set by :nth-child on its <li>, cycling
+ * through five colours in nav order); the datastore
+ * status dot keeps green/red so that colour still means something.
+ * Base colours repeat the theme values from styles.scss ($primary #3482f7,
+ * $text #fffaf2). */
+
+/* Painted on .parseus-main itself, not through --parseus-page-backdrop (that
+   hook only covers the strip behind the navbar), so the glow also sits under
+   the translucent navbar and gives its blur something to pick up. */
+.parseus-main:has(> .parseus-home) {
+  background: radial-gradient(ellipse 46rem 24rem at 10% 5rem, rgba(52, 130, 247, 0.15), transparent 70%) no-repeat;
+}
+
+.parseus-home {
+  --accent: #35c2e6;
+
+  flex: 1 0 auto;
+  /* Less above than below: the navbar already gives the page some air. */
+  padding-block: clamp(0.75rem, 3vh, 2rem) clamp(2rem, 7vh, 4.5rem);
+  /* More than Bootstrap's 0.75rem container gutter, so the hero and the cards
+     are not tight against the window edge. Same value for both, so they align. */
+  padding-inline: clamp(1.25rem, 4vw, 2.5rem);
+}
+
+/* ---- Hero ---------------------------------------------------------------- */
+
+.parseus-home-hero {
+  position: relative;
+  /* From 768px up: text on the left, scene on the right, centred on each other.
+     Below 768px the scene wraps onto a row of its own above the title (see the
+     media query by the scene). */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.5rem 2rem;
+  margin-bottom: clamp(1.75rem, 5vh, 3rem);
+  /* A hairline under the hero. */
+  padding-bottom: 1.75rem;
+  border-bottom: 1px solid rgba(255, 250, 242, 0.1);
+}
+
+.parseus-home-intro {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+/* The scene: a square wave (a digital signal, as on a Modbus line) with the
+   Parseus sprite running along it. Everything is sized from one scale, --k, so
+   the scene can shrink without the runner's timing drifting (every length, and
+   so every edge crossing, scales together):
+     - the wave is one inline SVG tile (viewBox 600x80) shown 30rem*k wide and
+       5rem*k high, so 1 unit = 0.8px*k across and 1px*k down; "high" is y=16,
+       "low" is y=64, and a rise is 3rem*k;
+     - the wave slides left by one tile every 14s, which loops without a seam
+       (the path starts and ends on the same level);
+     - the runner's centre is at tile x=372 and its keyframes below follow the
+       wave's height under its feet as the wave goes by. If you change the path,
+       the tile width, the duration or the runner's `left`, the keyframe
+       percentages need redoing.
+   k is 1 normally and 0.5 below 768px: that makes the sprite 16px, one whole
+   pixel per sprite pixel; an in-between size would blur the pixel art.
+   Only `transform` animates in both, so they stay on the compositor.
+
+   Placement: a flex item of the hero, on the same row as the text and centred
+   on it. It is 30rem*k wide when there is room and narrows down to 21rem*k
+   before the hero wraps (the runner sits 19.6rem*k from the scene's left, so
+   anything narrower would crop it); the wave is cropped, not scaled, so the
+   timing holds at every width. Below 768px it takes a row of its own above the
+   title and stretches across it. */
+.parseus-home-scene {
+  --k: 1;
+  --rise: calc(3rem * var(--k));
+  --hop: calc(1rem * var(--k));
+
+  position: relative;
+  flex: 1 1 calc(21rem * var(--k));
+  min-width: calc(21rem * var(--k));
+  max-width: calc(30rem * var(--k));
+  height: calc(5rem * var(--k));
+  /* The runner's jump peaks 2rem*k above the box, and the wave's low line is
+     4rem*k down, so the drawing spans -2rem*k to 4rem*k. These two margins make
+     the box's margin edges match that span, so align-items: center on the hero
+     centres what you see, not the empty strip below the wave. */
+  margin-block: calc(2rem * var(--k)) calc(-1rem * var(--k));
+  pointer-events: none;
+}
+
+/* Below 768px the scene is half size (a 16px sprite, one screen pixel per sprite
+   pixel; any in-between size would blur the pixel art) and takes a row of its
+   own above the title, filling the row. The wave is simply cropped longer: the
+   runner and the timing are unchanged because they are measured from the
+   scene's left edge. From 768px up the full-size scene sits beside the text. */
+@media (max-width: 767.98px) {
+  .parseus-home-scene {
+    --k: 0.5;
+    order: -1;
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
+/* Clips the wave and fades its ends; the runner is a sibling so the fade never touches it.
+   The fades must not reach the runner (it stands 17.6-19.6rem*k from the left),
+   so the left one ends by 40% or 16rem*k, whichever is nearer, and the right one
+   starts at 85% or 19.6rem*k, whichever is further. */
+.parseus-home-wave {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 min(40%, calc(16rem * var(--k))), #000 max(85%, calc(19.6rem * var(--k))), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 min(40%, calc(16rem * var(--k))), #000 max(85%, calc(19.6rem * var(--k))), transparent);
+}
+
+/* One tile wider than the scene, sliding left by exactly one tile, so the right
+   edge is always covered however wide the scene is. The tile is sized in rem*k,
+   not as a percentage of the scene, so it stays the same size if the box changes. */
+.parseus-home-wave span {
+  display: block;
+  width: calc(100% + 30rem * var(--k));
+  height: 100%;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 80' fill='none' stroke='%2335c2e6' stroke-width='2' stroke-opacity='.55' stroke-linejoin='miter' preserveAspectRatio='none'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 64H40V16H96V64H130V16H150V64H232V16H300V64H342V16H424V64H470V16H500V64H600'/%3E%3C/svg%3E") 0 0 / calc(30rem * var(--k)) 100% repeat-x;
+  will-change: transform;
+  animation: parseus-wave-scroll 14s linear infinite;
+}
+
+@keyframes parseus-wave-scroll {
+  to {
+    transform: translateX(calc(-30rem * var(--k)));
+  }
+}
+
+/* A copy of the navbar sprite at 2x its 16px grid (1x when k is 0.5). Its resting
+   position is on the "low" line, so translateY(-rise) puts it on a "high" block.
+   Its feet are the bottom row of the image; the extra 1px sits it on top of the
+   2px wave stroke, which does not scale.
+
+   Two animations run on it, on different properties: the hop (transform, 14s,
+   locked to the wave) and the feet (clip-path, below). */
+.parseus-home-runner {
+  position: absolute;
+  bottom: calc(1rem * var(--k) + 1px);
+  left: calc(17.6rem * var(--k)); /* tile x=372 less half the sprite's width */
+  width: calc(2rem * var(--k));
+  height: calc(2rem * var(--k));
+  image-rendering: pixelated;
+  transform: translateY(calc(var(--rise) * -1)); /* still frame: standing on a block */
+  will-change: transform;
+  animation:
+    parseus-runner 14s linear infinite,
+    parseus-runner-feet 0.4s steps(1, end) infinite;
+}
+
+/* Running on the spot (the wave is the treadmill): the two feet take turns
+   vanishing. The sprite's feet are its bottom pixel row (row 15 of 16), the left
+   one in columns 4-6 and the right one in columns 8-10; one sprite pixel is
+   6.25% of the image, so each foot is a 18.75% x 6.25% cell on the bottom edge.
+   Each pose clips a notch out of the bottom edge over one foot's cell. The
+   shape has the same vertex count in both poses, and steps(1, end) holds each
+   pose for half the cycle (0.2s) and then swaps, so there is no in-between.
+   Without the animation (reduced motion) there is no clip and both feet show. */
+@keyframes parseus-runner-feet {
+  0%, 100% {
+    /* left foot hidden */
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 43.75% 100%, 43.75% 93.75%, 25% 93.75%, 25% 100%, 0 100%);
+  }
+  50% {
+    /* right foot hidden */
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 68.75% 100%, 68.75% 93.75%, 50% 93.75%, 50% 100%, 0 100%);
+  }
+}
+
+/* Run to the right (the wave moves left). The timings come from the wave's edge
+   crossings at the runner's FEET, not its centre: the feet span about 14px, so
+   the runner lands when its front foot meets a block's leading edge and steps off
+   when its back foot clears the trailing edge (about 1.5% of the cycle either
+   side of the centre crossing; the step-off is ~1.7%, the landing ~1.5%). A jump
+   or a drop takes 1.3% (about 0.18s).
+   Between the second and third blocks the gap is too short to reach the ground
+   and jump again, so there the runner hops straight from block to block.
+   Easing: ease-out going up, ease-in coming down and when stepping off an edge. */
+@keyframes parseus-runner {
+  0%, 10.34% {
+    transform: translateY(calc(var(--rise) * -1));
+    animation-timing-function: cubic-bezier(0.55, 0, 0.8, 0.4);
+  }
+  11.64%, 12.28% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1);
+  }
+  13.58% {
+    transform: translateY(calc((var(--rise) + var(--hop)) * -1));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  14.88%, 23% {
+    transform: translateY(calc(var(--rise) * -1));
+    animation-timing-function: cubic-bezier(0.55, 0, 0.8, 0.4);
+  }
+  24.3%, 40.61% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1);
+  }
+  41.91% {
+    transform: translateY(calc((var(--rise) + var(--hop)) * -1));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  43.21%, 55.46% {
+    transform: translateY(calc(var(--rise) * -1));
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1);
+  }
+  56.83% {
+    transform: translateY(calc((var(--rise) + var(--hop)) * -1));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  58.21%, 64.68% {
+    transform: translateY(calc(var(--rise) * -1));
+    animation-timing-function: cubic-bezier(0.55, 0, 0.8, 0.4);
+  }
+  65.98%, 72.61% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1);
+  }
+  73.91% {
+    transform: translateY(calc((var(--rise) + var(--hop)) * -1));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  75.21%, 89.69% {
+    transform: translateY(calc(var(--rise) * -1));
+    animation-timing-function: cubic-bezier(0.55, 0, 0.8, 0.4);
+  }
+  90.95% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1);
+  }
+  92.25% {
+    transform: translateY(calc((var(--rise) + var(--hop)) * -1));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  93.55%, 100% {
+    transform: translateY(calc(var(--rise) * -1));
+  }
+}
+
+/* A big, tight wordmark. Plain white text: no gradient fill. */
+.parseus-home-title {
+  margin: 0 0 0.85rem;
+  color: #ffffff;
+  font-size: clamp(2.75rem, 6vw, 4.5rem);
+  letter-spacing: -0.05em;
+  line-height: 0.95;
+}
+
+.parseus-home-lede {
+  max-width: 32rem;
+  margin: 0;
+  color: rgba(255, 250, 242, 0.62);
+  font-family: var(--bs-body-font-family);
+  font-size: 1.05rem;
+  line-height: 1.6;
+}
+
+/* The product line reads first and brighter; the rest is supporting text. */
+.parseus-home-lede strong {
+  display: block;
+  margin-bottom: 0.2rem;
+  color: rgba(255, 250, 242, 0.92);
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* Live state, in monospace so it reads as a readout rather than copy. */
+.parseus-home-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 1.1rem 0 0;
+  color: rgba(255, 250, 242, 0.6);
+  font-family: var(--bs-font-monospace);
+  font-size: 0.8rem;
+}
+
+.parseus-home-status-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background-color: rgba(255, 250, 242, 0.4);
+}
+
+.parseus-home-status.is-online .parseus-home-status-dot { background-color: #36d399; }
+.parseus-home-status.is-offline .parseus-home-status-dot { background-color: #ff6b70; }
+
+.parseus-home-status-sep {
+  color: rgba(255, 250, 242, 0.25);
+}
+
+/* ---- Workspaces ------------------------------------------------------------ */
+
+.parseus-home-grid {
+  display: grid;
+  /* Two columns at most: three would strand a lone card on the next row. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Cards take these colours in turn, in nav order, and the cycle repeats after
+   the fifth. --accent drives the icon, top highlight, arrow, index and hover
+   border, and tints the card fill. An app added in the middle of the order
+   shifts the colours of the ones after it. */
+.parseus-home-grid > li:nth-child(5n + 1) { --accent: #f4a9c6; } /* rose */
+.parseus-home-grid > li:nth-child(5n + 2) { --accent: #9cc4ff; } /* periwinkle */
+.parseus-home-grid > li:nth-child(5n + 3) { --accent: #95e0c2; } /* mint */
+.parseus-home-grid > li:nth-child(5n + 4) { --accent: #ffc79a; } /* peach */
+.parseus-home-grid > li:nth-child(5n + 5) { --accent: #c9b6ff; } /* lilac */
+
+/* Icon, then title over description, then an arrow. */
+.parseus-home-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "icon index cta"
+    "icon title cta"
+    "icon text  cta";
+  align-content: start;
+  column-gap: 1.1rem;
+  row-gap: 0.3rem;
+  height: 100%;
+  padding: 1.35rem 1.4rem;
+  border: 1px solid rgba(255, 250, 242, 0.13);
+  border-radius: 0.9rem;
+  color: #fffaf2;
+  /* Plain colour first for browsers without color-mix(); the tint is the
+     card's pastel at 7% over the dark base, so no extra gradient layer. */
+  background:
+    linear-gradient(180deg, rgba(255, 250, 242, 0.055), rgba(255, 250, 242, 0.015)),
+    #1a1b1e;
+  background:
+    linear-gradient(180deg, rgba(255, 250, 242, 0.05), rgba(255, 250, 242, 0.01)),
+    color-mix(in srgb, var(--accent) 7%, #1a1b1e);
+  text-decoration: none;
+  transition: border-color 160ms ease;
+  /* Cards rise in once on load. Opacity and transform only; `both` keeps the
+     first frame hidden during the stagger delay. */
+  animation: parseus-card-in 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.parseus-home-grid > li:nth-child(2) .parseus-home-card { animation-delay: 70ms; }
+.parseus-home-grid > li:nth-child(3) .parseus-home-card { animation-delay: 140ms; }
+.parseus-home-grid > li:nth-child(n + 4) .parseus-home-card { animation-delay: 210ms; }
+
+@keyframes parseus-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.6rem);
+  }
+}
+
+/* Small monospace number above the title, in nav order. */
+.parseus-home-card-index {
+  grid-area: index;
+  color: rgba(255, 250, 242, 0.38);
+  font-family: var(--bs-font-monospace);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  transition: color 160ms ease;
+}
+
+.parseus-home-card:hover .parseus-home-card-index,
+.parseus-home-card:focus-visible .parseus-home-card-index {
+  color: var(--accent);
+}
+
+/* A one-pixel highlight along the top edge in the card's pastel, fading out at both ends. */
+.parseus-home-card::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: 1.5rem;
+  left: 1.5rem;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.parseus-home-card:hover,
+.parseus-home-card:focus-visible {
+  color: #fffaf2;
+  border-color: var(--accent);
+}
+
+.parseus-home-card:focus-visible {
+  outline: 0.2rem solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A bare glyph; no box around it. */
+.parseus-home-card-icon {
+  grid-area: icon;
+  align-self: start;
+  width: 1.75rem;
+  margin-top: 0.1rem;
+  color: var(--accent);
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.parseus-home-card-title {
+  grid-area: title;
+  margin: 0;
+  color: #ffffff;
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
+}
+
+.parseus-home-card-text {
+  grid-area: text;
+  margin: 0;
+  color: rgba(255, 250, 242, 0.64);
+  font-family: var(--bs-body-font-family);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+/* The "this opens" cue: quiet until the card is hovered or focused. */
+.parseus-home-card-cta {
+  grid-area: cta;
+  align-self: start;
+  color: rgba(255, 250, 242, 0.35);
+  font-size: 1.1rem;
+  transition: color 160ms ease, transform 160ms ease;
+}
+
+.parseus-home-card:hover .parseus-home-card-cta,
+.parseus-home-card:focus-visible .parseus-home-card-cta {
+  color: var(--accent);
+  transform: translateX(0.25rem);
+}
+
+.parseus-home-empty {
+  padding: 2rem;
+  border: 1px dashed rgba(255, 250, 242, 0.2);
+  border-radius: 0.9rem;
+  color: rgba(255, 250, 242, 0.6);
+  font-family: var(--bs-body-font-family);
+  text-align: center;
+}
+
+@media (max-width: 575.98px) {
+  .parseus-home-card {
+    padding: 1.1rem 1.1rem;
+    column-gap: 0.9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The wave stays, but still, with the runner standing on a block. */
+  .parseus-home-wave span,
+  .parseus-home-runner {
+    animation: none;
+    will-change: auto;
+  }
+
+  .parseus-home-card {
+    animation: none;
+  }
+
+  .parseus-home-card,
+  .parseus-home-card-cta,
+  .parseus-home-card-index {
+    transition: none;
+  }
+
+  .parseus-home-card:hover .parseus-home-card-cta,
+  .parseus-home-card:focus-visible .parseus-home-card-cta {
+    transform: none;
+  }
+}

@@ -348,16 +348,15 @@ function alertToast(type, message, length = 5000, key = null, dedupeMs = 3000) {
   }
   lastAlertToastByKey[toastKey] = now;
 
-  const safeMessage = escapeHtml(message);
   if (type === 'success') {
-    toastSuccess(safeMessage, length);
+    toastSuccess(message, length);
     return;
   }
   if (type === 'warning') {
-    toastWarning(safeMessage, length);
+    toastWarning(message, length);
     return;
   }
-  toastError(safeMessage, length);
+  toastError(message, length);
 }
 
 function alertToastError(message, length = 5000, key = null) {

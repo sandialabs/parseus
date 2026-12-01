@@ -178,6 +178,41 @@ body {
     pointer-events: none;
 }
 
+// Anchor target for the skip link; focus it without drawing a ring on the page.
+#main-content:focus {
+    outline: 0;
+}
+
+// The full-page busy overlay (spinner.html); toggled by app scripts.
+.parseus-spinner {
+    --bs-bg-opacity: 0.5;
+}
+
+// Standalone /login/ page (registration/login.html).
+.parseus-login-page {
+    display: flex;
+    flex: 1 0 auto;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem 1rem;
+}
+
+.parseus-login-page-card {
+    width: 100%;
+    max-width: 24rem;
+    padding: 2.5rem;
+    border: 1px solid rgba(255, 250, 242, 0.16);
+    border-radius: 1rem;
+    background: rgba(19, 20, 22, 0.9);
+    box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.38);
+
+    input[type="text"]:hover,
+    input[type="password"]:hover {
+        border-color: #35c2e6;
+        box-shadow: 0 0 0.6rem rgba(53, 194, 230, 0.25);
+    }
+}
+
 // Per-page backdrops are not defined here. A page sets --parseus-page-backdrop
 // (and optionally background-size) on `.parseus-main:has(> .its-container)` in
 // its own app stylesheet; the ::before above just paints whatever it is given.
@@ -1047,7 +1082,8 @@ body {
     }
 }
 
-@media (max-width: 767.98px) {    .parseus-login-modal .modal-dialog,
+@media (max-width: 767.98px) {
+    .parseus-login-modal .modal-dialog,
     .parseus-settings-modal .modal-dialog {
         max-width: calc(100vw - 1rem);
         margin-right: 0.5rem;
@@ -1108,6 +1144,33 @@ form.was-validated .form-switch .form-check-input:valid:focus:not(:checked) {
 .form-control:focus, .form-check-input:focus {
     border-color: $text;
     box-shadow: 0 0 0 0.2rem rgba(148, 148, 148, 0.25);
-} 
+}
 
+// Honour the OS "reduce motion" setting: drop the hover lifts, the chevron
+// flip and the close-button spin. Colour changes still apply, just instantly.
+@media (prefers-reduced-motion: reduce) {
+    .parseus-brand,
+    .parseus-nav-link,
+    .parseus-nav-link .bi,
+    .parseus-user-link,
+    .parseus-signin-button,
+    .parseus-user-chevron,
+    .parseus-user-dropdown .dropdown-item,
+    .parseus-login-close,
+    .parseus-login-submit,
+    .parseus-settings-rail-item,
+    .parseus-settings-panel {
+        transition: none;
+    }
+
+    .parseus-brand:hover,
+    .parseus-nav-link:hover,
+    .parseus-nav-link:hover .bi,
+    .parseus-login-close:hover,
+    .parseus-login-close:focus,
+    .parseus-login-submit:hover,
+    .parseus-login-submit:focus-visible {
+        transform: none;
+    }
+}
 

@@ -1,31 +1,56 @@
 {% extends "base.html" %}
-{% block content %}
-<div class="container d-flex flex-column flex-grow-1">
-<div class="container">
-    <div class="row my-4 justify-content-center">
-        <div class="col-12 col-lg-8">
-            <div class="border rounded bg-body-tertiary">
-                <div class="fs-3 border-bottom py-1 px-3">Welcome</div>
-                <div class="flex-grow-1 border-bottom p-4">This is the Parseus UI!</div>
-                <div class="flex-grow-1 border-bottom p-4 card">
-                      <ul class="list-group list-group-flush">
-                        {% for item in parseus_nav_items %}
-                        {% if item.description %}
-                        <li class="list-group-item">
-                            <a href="{% url item.url_name %}" class="card-link">{{ item.label }}</a>
-                            <div class="fw-lighter">{{ item.description }}</div>
-                        </li>
-                        {% endif %}
-                        {% endfor %}
-                      </ul>
-                </div>
-                <div class="d-flex justify-content-end p-2 bg-body-secondary rounded-bottom">
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-</div>
+{% load static %}
+
+{% block custom_styles %}
+{# Home-only styles live in their own file so no other page downloads them. #}
+<link rel="stylesheet" href="{% static 'css/home.css' %}">
 {% endblock %}
-{% block custom_scripts %}
+
+{% block content %}
+{# .parseus-home must stay a direct child of <main>: home.css paints the page glow with .parseus-main:has(> .parseus-home). #}
+<div class="parseus-home container">
+    {% with total=parseus_nav_items|length %}
+    <section class="parseus-home-hero" aria-labelledby="home-title">
+        <div class="parseus-home-intro">
+            <h1 class="parseus-home-title" id="home-title">Parseus</h1>
+            <p class="parseus-home-lede"><strong>What does your OT network look like?</strong> Parseus helps you understand the devices, traffic and behavior on your network, so you can investigate problems and spot anything unusual.</p>
+            {% if user.is_authenticated %}
+            {# Filled in by main.js from the same poll that drives the navbar status dot. #}
+            <p class="parseus-home-status" data-home-status>
+                <span class="parseus-home-status-dot" aria-hidden="true"></span>
+                <span data-home-status-text>Checking datastore</span>
+                <span class="parseus-home-status-sep" aria-hidden="true">/</span>
+                <span>{{ total }} workspace{{ total|pluralize }}</span>
+            </p>
+            {% endif %}
+        </div>
+        {# Decorative scene: a scrolling signal trace with the Parseus sprite running along it (see home.css). #}
+        <div class="parseus-home-scene" aria-hidden="true">
+            <div class="parseus-home-wave"><span></span></div>
+            <img class="parseus-home-runner" src="{% static 'img/parseus-icon.svg' %}" alt="" width="32" height="32" decoding="async">
+        </div>
+    </section>
+
+    {% if total %}
+    <section aria-labelledby="home-workspaces-title">
+        <h2 class="visually-hidden" id="home-workspaces-title">Workspaces</h2>
+        <ul class="parseus-home-grid" role="list">
+            {% for item in parseus_nav_items %}
+            <li>
+                <a href="{% url item.url_name %}" class="parseus-home-card">
+                    <span class="parseus-home-card-index" aria-hidden="true">{{ forloop.counter|stringformat:"02d" }}</span>
+                    <span class="parseus-home-card-icon {{ item.icon }}" aria-hidden="true"></span>
+                    <h3 class="parseus-home-card-title">{{ item.label }}</h3>
+                    {% if item.description %}<p class="parseus-home-card-text">{{ item.description }}</p>{% endif %}
+                    <span class="parseus-home-card-cta bi bi-arrow-right" aria-hidden="true"></span>
+                </a>
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% else %}
+    <p class="parseus-home-empty">No workspaces are installed.</p>
+    {% endif %}
+    {% endwith %}
+</div>
 {% endblock %}

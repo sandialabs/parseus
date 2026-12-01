@@ -27,7 +27,7 @@
               <h3 class="parseus-settings-pane-title">Datastore</h3>
               <p class="parseus-settings-pane-text">The search backend Parseus reads OT data from.</p>
 
-              <form id="elastic-form" class="parseus-settings-form d-flex flex-column gap-3 needs-validation" method="POST" novalidate>
+              <form id="elastic-form" class="parseus-settings-form d-flex flex-column gap-3 needs-validation" method="POST" action="{% url 'database' %}" novalidate>
                 {% csrf_token %}
 
                 <div class="parseus-settings-panel">

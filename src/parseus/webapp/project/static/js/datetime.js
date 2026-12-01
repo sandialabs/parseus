@@ -10,9 +10,9 @@
 //   - From JS: `parseusDatetime.formatTimestamp(value, "full"|"compact")`.
 //   - From templates: put the raw timestamp in a `data-timestamp` attribute
 //     (optionally `data-timestamp-style="compact"`) on a `<time>` element;
-//     `hydrateTimestamps()` fills in the localized text on DOM ready. Wired
-//     up globally in base.html, so any template following this pattern
-//     "just works."
+//     `hydrateTimestamps()` fills in the localized text on DOM ready. This
+//     file runs it automatically (base.html loads it on every page), so any
+//     template following this pattern "just works."
 
 (function (global) {
   "use strict";
@@ -35,9 +35,16 @@
     },
   };
 
+  // Constructing an Intl.DateTimeFormat is far more expensive than calling
+  // format(), and pages render hundreds of timestamps, so build each style once.
+  const formatters = {};
+
   function getFormatter(style) {
-    const options = STYLES[style] || STYLES.full;
-    return new Intl.DateTimeFormat(undefined, options);
+    const key = STYLES[style] ? style : "full";
+    if (!formatters[key]) {
+      formatters[key] = new Intl.DateTimeFormat(undefined, STYLES[key]);
+    }
+    return formatters[key];
   }
 
   /**
@@ -92,4 +99,12 @@
     formatTimestamp,
     hydrateTimestamps,
   };
+
+  // Hydrate server-rendered timestamps as soon as the DOM is parsed, so base.html
+  // does not need an inline script for it.
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => hydrateTimestamps());
+  } else {
+    hydrateTimestamps();
+  }
 })(window);

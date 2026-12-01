@@ -127,8 +127,8 @@ def test_base_template_nav_renders_without_hardcoded_apps():
     assert "bi bi-star" in html
 
 
-def test_home_template_renders_only_cards_with_descriptions():
-    """home.html renders a dashboard card only for items with a description."""
+def test_home_template_renders_a_card_per_workspace():
+    """home.html renders one card per nav item; the description is optional."""
     from django.template.loader import render_to_string
 
     request = _request_with_session()
@@ -158,7 +158,11 @@ def test_home_template_renders_only_cards_with_descriptions():
     )
     assert "Has Card" in html
     assert "A described card." in html
-    # home.html extends base.html, so the navbar still lists every item; the
-    # description-gating only controls dashboard *cards*. Exactly one card-link
-    # should be rendered (the item that has a description).
-    assert html.count('class="card-link"') == 1
+    # Every workspace is reachable from the home page, described or not, but
+    # only described ones get a description paragraph.
+    assert html.count('class="parseus-home-card"') == 2
+    assert html.count('class="parseus-home-card-text"') == 1
+    assert "No Card" in html
+    # The datastore readout is for signed-in users only (the poll that fills it
+    # is not started for anonymous visitors).
+    assert "data-home-status" not in html
