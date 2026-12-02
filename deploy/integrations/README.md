@@ -20,7 +20,7 @@ Each integration should keep the same operational shape where practical:
 | --- | --- | --- | --- |
 | `gpib` | `gpib` | GPIB-over-Ethernet payload ingestion and local NDJSON capture. | `deploy/integrations/gpib/scripts/verify_gpib_runtime.sh` |
 | `winlog` | `winlog` | Windows/Winlogbeat-compatible NDJSON file ingestion through Logstash. | `deploy/integrations/winlog/scripts/verify_winlog_runtime.sh` |
-| `zeek` | `zeek` | Zeek deep packet inspection of Modbus and DNP3: register and point values indexed for the Registers views and analytics. | `deploy/integrations/zeek/scripts/verify_zeek_runtime.sh` |
+| `zeek` | `zeek` | Zeek deep packet inspection of Modbus (CISA icsnpp-modbus) and DNP3: register and point values indexed for the Registers views and analytics. | `deploy/integrations/zeek/scripts/verify_zeek_runtime.sh` |
 
 Enable one or more integrations with:
 

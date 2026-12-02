@@ -6,9 +6,10 @@
                                         dnp3_points.log in LOGDIR with the values below
 
 Standard library only, so it runs anywhere. The pcap is the ground truth for
-checking the Zeek script: every value is chosen on purpose (negative, 16-bit max,
-float, prefixed index, packed bits). Rows for g40 and g2 come from the Spicy
-analyzer (spicy/parseus_dnp3.spicy), everything else from stock Zeek; the last
+checking the Zeek scripts: every value is chosen on purpose (negative, 16-bit max,
+float, prefixed index, packed bits). Modbus rows come from CISA icsnpp-modbus. DNP3
+rows for g40 and g2 come from the Spicy analyzer (spicy/parseus_dnp3.spicy), the
+rest from stock Zeek; the last
 DNP3 flow (port 41001) feeds the Spicy walker frames it must refuse.
 """
 import json
@@ -18,14 +19,16 @@ from pathlib import Path
 
 CLIENT, SERVER = "10.1.1.10", "10.1.1.20"
 
-# (func, address, request_values|None, response_values|None) as Zeek should log them.
+# (func, address, request_values|None, response_values|None) as icsnpp-modbus should
+# log them: one matched row per transaction, single writes carrying the echoed value
+# in both, coil/input responses cut to the requested quantity.
 EXPECTED_MODBUS = [
     ("READ_HOLDING_REGISTERS", 100, None, [0, 1, 65535, 12345]),
     ("READ_INPUT_REGISTERS", 7, None, [500, 65000]),
-    ("WRITE_SINGLE_REGISTER", 9, [4242], None),
+    ("WRITE_SINGLE_REGISTER", 9, [4242], [4242]),
     ("WRITE_MULTIPLE_REGISTERS", 20, [1, 2, 3], None),
     ("READ_COILS", 0, None, [1, 0, 1, 0, 0, 0, 0, 0, 0, 1]),
-    ("WRITE_SINGLE_COIL", 3, [1], None),
+    ("WRITE_SINGLE_COIL", 3, [1], [1]),
     ("READ_DISCRETE_INPUTS", 4, None, [1, 0, 1]),
 ]
 # (group, variation, index, value, function_code)
@@ -248,13 +251,16 @@ def _rows(path):
 
 def check(logdir):
     rows = _rows(Path(logdir) / "dnp3_points.log")
+    mb_rows = _rows(Path(logdir) / "modbus_detailed.log")
     got_mb = [(r["func"], r["address"], r.get("request_values"), r.get("response_values"))
-              for r in _rows(Path(logdir) / "modbus_detailed.log")
-              if r.get("request_values") or r.get("response_values")]
+              for r in mb_rows if r.get("request_values") or r.get("response_values")]
     got_dn = [(r["group"], r["variation"], r["index"], r["value"], r["function_code"]) for r in rows]
     # Stock and Spicy rows interleave in event order, so compare as multisets.
     exp_dn = sorted(EXPECTED_DNP3)
     bad = [f"modbus: {got_mb}\n   != {EXPECTED_MODBUS}"] if got_mb != EXPECTED_MODBUS else []
+    unmatched = [r["tid"] for r in mb_rows if not r.get("matched")]
+    if unmatched:
+        bad.append(f"modbus rows without a request/response pair, tid: {unmatched}")
     if sorted(got_dn) != exp_dn:
         bad.append(f"dnp3 missing={[x for x in exp_dn if x not in got_dn]} "
                    f"extra={[x for x in got_dn if x not in exp_dn]} (or a duplicate: {len(got_dn)} vs {len(exp_dn)} rows)")

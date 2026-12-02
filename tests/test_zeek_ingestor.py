@@ -2,7 +2,8 @@
 
 Fixtures in tests/fixtures/zeek are real Zeek 9.0.1 output (deploy/integrations/zeek)
 for a Modbus/DNP3 pcap with known values (deploy/integrations/zeek/scripts/make_test_pcap.py)
-and for the dnp3_read.pcap trace from the Zeek test suite.
+and for the dnp3_read.pcap trace from the Zeek test suite. modbus_detailed.jsonl is
+CISA icsnpp-modbus's row format for that same pcap: one matched row per transaction.
 """
 
 import json
@@ -21,14 +22,15 @@ def load(name):
 
 def test_modbus_detailed_matches_the_register_contract():
     rows = load("modbus_detailed.jsonl")
-    doc = normalize("modbus_detailed", rows[1])  # READ_HOLDING_REGISTERS response
+    doc = normalize("modbus_detailed", rows[0])  # READ_HOLDING_REGISTERS transaction
     assert doc["event"] == {"provider": "zeek", "dataset": "modbus_detailed"}
     assert doc["source"] == {"ip": "10.1.1.10", "port": 40000}
     assert doc["destination"] == {"ip": "10.1.1.20", "port": 502}
-    assert doc["zeek"]["uid"] == rows[1]["uid"]
+    assert doc["zeek"]["uid"] == rows[0]["uid"]
     assert doc["zeek"]["modbus"]["func"] == "READ_HOLDING_REGISTERS"
     assert doc["zeek"]["modbus_detailed"]["address"] == 100
     assert doc["zeek"]["modbus_detailed"]["response_values"] == [0, 1, 65535, 12345]
+    assert doc["zeek"]["modbus_detailed"]["matched"] is True
     assert doc["@timestamp"].startswith("2023-11-1") and doc["@timestamp"].endswith("Z")
 
 
@@ -48,9 +50,16 @@ def test_normalized_modbus_detailed_yields_register_operations():
     assert [ops[f"modbus_DI_{a}"] for a in (4, 5, 6)] == [1.0, 0.0, 1.0]
 
 
-def test_read_request_without_values_yields_no_register_operations():
-    request = next(r for r in load("modbus_detailed.jsonl") if r["is_orig"] and "request_values" not in r)
-    assert modbus_to_regop(normalize("modbus_detailed", request)) == []
+def test_unanswered_read_yields_no_register_operations():
+    # icsnpp-modbus logs a read whose response never came as matched=false, no values.
+    read = {k: v for k, v in load("modbus_detailed.jsonl")[0].items() if k != "response_values"}
+    assert modbus_to_regop(normalize("modbus_detailed", {**read, "matched": False})) == []
+
+
+def test_response_without_its_request_yields_no_register_operations():
+    # A response whose request was not seen has no start address, so its values are unusable.
+    row = {k: v for k, v in load("modbus_detailed.jsonl")[0].items() if k != "address"}
+    assert modbus_to_regop(normalize("modbus_detailed", {**row, "matched": False})) == []
 
 
 def test_dnp3_points_document():
@@ -191,7 +200,7 @@ def test_registers_page_state_includes_dnp3_points(monkeypatch):
     from parseus.webapp.registers import utility
 
     point = normalize("dnp3_points", next(r for r in load("dnp3_points.jsonl") if r["group"] == 30))
-    modbus = normalize("modbus_detailed", load("modbus_detailed.jsonl")[1])
+    modbus = normalize("modbus_detailed", load("modbus_detailed.jsonl")[0])
     monkeypatch.setattr(utility, "get_modbus_registers", lambda *a, **k: [modbus])
     monkeypatch.setattr(utility, "get_dnp3_points", lambda *a, **k: [point])
     state = utility.get_reg_state(index="x", dshost=object())

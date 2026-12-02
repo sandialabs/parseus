@@ -58,6 +58,18 @@ if container_running "$ZEEK_CONTAINER"; then
   else
     fail "Zeek logs are not JSON"
   fi
+  # CISA icsnpp-modbus (modbus_detailed.log) is baked into the image and loaded by
+  # entrypoint.sh; check it is there and that the running Zeek was started with it.
+  if docker exec "$ZEEK_CONTAINER" test -s /opt/parseus/icsnpp/modbus/__load__.zeek; then
+    pass "icsnpp-modbus is in the image (commit $(docker exec "$ZEEK_CONTAINER" cat /opt/parseus/icsnpp/modbus/COMMIT 2>/dev/null))"
+  else
+    fail "icsnpp-modbus is missing from the image (rebuild parseus-zeek)"
+  fi
+  if docker exec "$ZEEK_CONTAINER" sh -c "tr '\\0' ' ' < /proc/1/cmdline" | grep -q /opt/parseus/icsnpp/modbus; then
+    pass "Zeek was started with icsnpp-modbus"
+  else
+    fail "Zeek was not started with icsnpp-modbus (check entrypoint.sh)"
+  fi
 fi
 
 if container_running "$INGESTOR_CONTAINER"; then

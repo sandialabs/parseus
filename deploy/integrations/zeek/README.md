@@ -4,17 +4,25 @@ This directory contains the optional Zeek integration used by Parseus when the `
 
 The runtime processes are:
 
-- `parseus_zeek` (this directory's image: stock `zeek/zeek` plus one script and one compiled Spicy analyzer) sniffing a network interface
+- `parseus_zeek` (this directory's image: stock `zeek/zeek` plus CISA's [icsnpp-modbus](https://github.com/cisagov/icsnpp-modbus) scripts, one Parseus script and one compiled Spicy analyzer) sniffing a network interface
 - `parseus_zeek_ingestor` (`python -m parseus.ingestors.zeek` in the Parseus image) tailing Zeek's JSON logs into the datastore
 
 ## Scope and Runtime Behavior
 
-Zeek keeps its stock `modbus.log` and `dnp3.log` and `zeek/parseus.zeek` adds two logs built from the events the stock analyzers raise plus one event from the Parseus Spicy DNP3 analyzer (no ICSNPP, no `zkg`):
+Zeek keeps its stock `modbus.log` and `dnp3.log`. On top of them:
 
-| Log | Content |
-| --- | --- |
-| `modbus_detailed.log` | One row per Modbus request/response: unit, function name, start address, quantity and `request_values` / `response_values`. Registers are counts; coils and discrete inputs are 0/1. Read responses are joined to their request to get the address. |
-| `dnp3_points.log` | One row per DNP3 point: function code, group, variation, index, value and quality flags. |
+| Log | Source | Content |
+| --- | --- | --- |
+| `modbus_detailed.log` | CISA icsnpp-modbus | One row per Modbus transaction, logged when the response arrives: unit, function name, start address, quantity, `request_values` / `response_values` and `matched`. Registers are counts; coils and discrete inputs are 0/1, cut to the requested quantity. Single writes carry the value in both `request_values` and the echoed `response_values`. |
+| `dnp3_points.log` | `zeek/parseus.zeek` | One row per DNP3 point: function code, group, variation, index, value and quality flags. |
+
+icsnpp-modbus also writes `modbus_mask_write_register.log`, `modbus_read_write_multiple_registers.log` and `modbus_read_device_identification.log`; the ingestor does not read them. It is the same package Malcolm loads, so `modbus_detailed` documents have the same shape whichever of the two produced them.
+
+### icsnpp-modbus
+
+The scripts are pinned to one commit (`ICSNPP_MODBUS_COMMIT` in `Dockerfile`, BSD-3-Clause, licence and notice copied next to them), fetched in the builder stage and copied to `/opt/parseus/icsnpp/modbus` with a `COMMIT` file. `entrypoint.sh` passes that directory to Zeek ahead of `parseus.zeek`, so its `__load__.zeek` loads them. No `zkg` is involved. To use another commit, change `ICSNPP_MODBUS_COMMIT` (or pass `--build-arg`), rebuild and re-run the replay check below. Extra Modbus ports go in `Modbus_Extended::additional_tcp_ports` as well as `Modbus::ports`.
+
+A transaction whose response never comes is logged with `matched=false` and no response values when the connection ends; a response whose request was not seen has no address. Neither yields register values.
 
 DNP3 coverage, by source:
 
@@ -98,7 +106,7 @@ Zeek ignores packet checksums (`-C`) because virtual and offloading NICs deliver
 bash /opt/parseus/deploy/integrations/zeek/scripts/verify_zeek_runtime.sh
 ```
 
-Checks that both containers run, Zeek is writing JSON logs, the ingestor can read them and has logged no errors.
+Checks that both containers run, Zeek is writing JSON logs and was started with icsnpp-modbus (and which commit), and the ingestor can read the logs and has logged no errors.
 
 Offline replay of a pcap (no Parseus stack needed) and a ground-truth self-check:
 
@@ -119,7 +127,7 @@ curl -s 'localhost:9200/arkime_sessions3-parseus-zeek-*/_count?q=event.dataset:d
 ## Operations
 
 - Zeek rotates logs hourly into the `zeek_log_data` volume; the Zeek container deletes rotated files a day after rotation. Inf/NaN float analog values are not logged.
-- Building the image compiles the Spicy analyzer in a throwaway builder stage (`apt-get install g++`, so the build needs network access to the Debian mirrors once, or a proxy via `HTTP_PROXY`/`HTTPS_PROXY`). The running image has no compiler; offline bundles ship the built image.
+- Building the image compiles the Spicy analyzer and fetches icsnpp-modbus in a throwaway builder stage (`apt-get install g++ git` and a fetch from GitHub, so the build needs network access once, or a proxy via `HTTP_PROXY`/`HTTPS_PROXY`). The running image has no compiler and fetches nothing; offline bundles ship the built image.
 - Index retention is not managed here; apply your datastore's retention policy to `arkime_sessions3-parseus-zeek-*`.
 - Restarting either container is safe: offsets and document ids make ingestion resumable and idempotent.
 - Upgrading Zeek means changing the tag on both `FROM` lines in `Dockerfile` (the `.hlto` must be built by the same Zeek/Spicy version it runs on) and re-running the replay check above.
@@ -127,8 +135,9 @@ curl -s 'localhost:9200/arkime_sessions3-parseus-zeek-*/_count?q=event.dataset:d
 ## Troubleshooting
 
 - **No logs**: check `ZEEK_IFACE` exists on the host (`ip link`) and `docker logs parseus_zeek`.
-- **Logs but no Modbus/DNP3 rows**: Zeek only attaches the analyzers on port 502 (Modbus) and 20000 (DNP3), or by DPD signature for DNP3. Other ports need a `Modbus::ports` / `DNP3::ports` redef in `parseus.zeek` (and, for DNP3 g40/g2, the port in `spicy/parseus_dnp3.evt`).
-- **No register values for a Modbus read**: the response is only logged when its request was seen within one minute (the address lives in the request).
+- **Logs but no Modbus/DNP3 rows**: Zeek only attaches the analyzers on port 502 (Modbus) and 20000 (DNP3), or by DPD signature for DNP3. Other ports need a `Modbus::ports` / `DNP3::ports` redef in `parseus.zeek` (and, for Modbus, `Modbus_Extended::additional_tcp_ports`; for DNP3 g40/g2, the port in `spicy/parseus_dnp3.evt`).
+- **No `modbus_detailed.log` at all**: icsnpp-modbus is not loaded; run `verify_zeek_runtime.sh`, which names the missing piece.
+- **No register values for a Modbus read**: the row has `matched=false`. Either the response never came or the request was not seen (the address lives in the request).
 - **Documents missing in the UI**: check the ingestor log (`docker logs parseus_zeek_ingestor`) and that the datastore URL is reachable from the host network.
 - **Reprocess everything**: delete `zeek_state.json`; existing documents are overwritten in place, not duplicated.
 - **Sensitive data**: register values reveal process state; restrict access to the indices accordingly.

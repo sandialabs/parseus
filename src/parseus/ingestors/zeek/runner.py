@@ -42,6 +42,7 @@ MAPPINGS = {
                         "quantity": {"type": "long"},
                         "request_values": {"type": "long"},
                         "response_values": {"type": "long"},
+                        "matched": {"type": "boolean"},
                     }
                 },
                 "dnp3_points": {

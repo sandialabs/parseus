@@ -1,13 +1,14 @@
 ##! Parseus ICS deep packet inspection.
 ##!
-##! Adds two JSON logs on top of Zeek's stock modbus.log and dnp3.log, using the
-##! events the stock Modbus and DNP3 analyzers already raise plus one event from the
-##! Parseus Spicy analyzer (spicy/parseus_dnp3.spicy) for what stock DNP3 misses:
-##!   modbus_detailed.log  one row per Modbus request/response with register values
+##! Adds dnp3_points.log on top of Zeek's stock dnp3.log, using the events the stock
+##! DNP3 analyzer already raises plus one event from the Parseus Spicy analyzer
+##! (spicy/parseus_dnp3.spicy) for what stock DNP3 misses:
 ##!   dnp3_points.log      one row per DNP3 point value (binary, counter, analog,
 ##!                        analog output status g40, binary input events g2)
+##!
+##! Modbus register values come from CISA's icsnpp-modbus (modbus_detailed.log),
+##! which the image loads next to this script; see the Dockerfile.
 
-@load base/protocols/modbus
 @load base/protocols/dnp3
 
 redef LogAscii::use_json = T;
@@ -18,21 +19,7 @@ redef Log::default_rotation_interval = 1 hr;
 module ParseusICS;
 
 export {
-	redef enum Log::ID += { MODBUS_LOG, DNP3_LOG };
-
-	type Modbus: record {
-		ts:              time           &log;
-		uid:             string         &log;
-		id:              conn_id        &log;
-		is_orig:         bool           &log;
-		tid:             count          &log;
-		unit:            count          &log;
-		func:            string         &log;
-		address:         count          &log &optional;
-		quantity:        count          &log &optional;
-		request_values:  vector of count &log &optional;
-		response_values: vector of count &log &optional;
-	};
+	redef enum Log::ID += { DNP3_LOG };
 
 	type DNP3Point: record {
 		ts:            time   &log;
@@ -48,91 +35,6 @@ export {
 		flags:         count  &log &optional;
 	};
 }
-
-# ---------------------------------------------------------------- Modbus
-
-# Responses carry no address, so remember the request's start address by transaction.
-global mb_addr: table[string] of count &create_expire=1 min;
-global mb_qty: table[string] of count &create_expire=1 min;
-
-function mb_key(c: connection, h: ModbusHeaders): string
-	{
-	return fmt("%s/%d/%d", c$uid, h$tid, h$uid);
-	}
-
-function mb_bits(coils: ModbusCoils): vector of count
-	{
-	local v: vector of count;
-	for ( i in coils )
-		v += coils[i] ? 1 : 0;
-	return v;
-	}
-
-function mb_log(c: connection, h: ModbusHeaders, is_orig: bool, address: count, quantity: count, values: vector of count, is_request: bool)
-	{
-	local r = Modbus($ts=network_time(), $uid=c$uid, $id=c$id, $is_orig=is_orig,
-	                 $tid=h$tid, $unit=h$uid, $func=Modbus::function_codes[h$function_code],
-	                 $address=address);
-	if ( quantity > 0 )
-		r$quantity = quantity;
-	if ( |values| > 0 )
-		{
-		if ( is_request )
-			r$request_values = values;
-		else
-			r$response_values = values;
-		}
-	Log::write(MODBUS_LOG, r);
-	}
-
-function mb_read_request(c: connection, h: ModbusHeaders, start: count, quantity: count)
-	{
-	mb_addr[mb_key(c, h)] = start;
-	mb_qty[mb_key(c, h)] = quantity;
-	mb_log(c, h, T, start, quantity, vector(), T);
-	}
-
-function mb_read_response(c: connection, h: ModbusHeaders, values: vector of count)
-	{
-	local k = mb_key(c, h);
-	if ( k !in mb_addr )
-		return;   # request not seen: without an address the values are not usable
-	# Coil responses are padded to whole bytes; keep only the requested quantity.
-	local n = mb_qty[k];
-	local v: vector of count;
-	for ( i in values )
-		if ( i < n )
-			v += values[i];
-	mb_log(c, h, F, mb_addr[k], |v|, v, F);
-	delete mb_addr[k];
-	delete mb_qty[k];
-	}
-
-event modbus_read_coils_request(c: connection, headers: ModbusHeaders, start_address: count, quantity: count)
-	{ mb_read_request(c, headers, start_address, quantity); }
-event modbus_read_coils_response(c: connection, headers: ModbusHeaders, coils: ModbusCoils)
-	{ mb_read_response(c, headers, mb_bits(coils)); }
-event modbus_read_discrete_inputs_request(c: connection, headers: ModbusHeaders, start_address: count, quantity: count)
-	{ mb_read_request(c, headers, start_address, quantity); }
-event modbus_read_discrete_inputs_response(c: connection, headers: ModbusHeaders, coils: ModbusCoils)
-	{ mb_read_response(c, headers, mb_bits(coils)); }
-event modbus_read_holding_registers_request(c: connection, headers: ModbusHeaders, start_address: count, quantity: count)
-	{ mb_read_request(c, headers, start_address, quantity); }
-event modbus_read_holding_registers_response(c: connection, headers: ModbusHeaders, registers: ModbusRegisters)
-	{ mb_read_response(c, headers, registers); }
-event modbus_read_input_registers_request(c: connection, headers: ModbusHeaders, start_address: count, quantity: count)
-	{ mb_read_request(c, headers, start_address, quantity); }
-event modbus_read_input_registers_response(c: connection, headers: ModbusHeaders, registers: ModbusRegisters)
-	{ mb_read_response(c, headers, registers); }
-
-event modbus_write_single_coil_request(c: connection, headers: ModbusHeaders, address: count, value: bool)
-	{ mb_log(c, headers, T, address, 1, vector(value ? 1 : 0), T); }
-event modbus_write_single_register_request(c: connection, headers: ModbusHeaders, address: count, value: count)
-	{ mb_log(c, headers, T, address, 1, vector(value), T); }
-event modbus_write_multiple_coils_request(c: connection, headers: ModbusHeaders, start_address: count, coils: ModbusCoils)
-	{ mb_log(c, headers, T, start_address, |coils|, mb_bits(coils), T); }
-event modbus_write_multiple_registers_request(c: connection, headers: ModbusHeaders, start_address: count, registers: ModbusRegisters)
-	{ mb_log(c, headers, T, start_address, |registers|, registers, T); }
 
 # ------------------------------------------------------------------ DNP3
 
@@ -347,6 +249,5 @@ event connection_state_remove(c: connection)
 
 event zeek_init()
 	{
-	Log::create_stream(MODBUS_LOG, [$columns=Modbus, $path="modbus_detailed"]);
 	Log::create_stream(DNP3_LOG, [$columns=DNP3Point, $path="dnp3_points"]);
 	}
