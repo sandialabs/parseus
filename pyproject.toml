@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "parseus"
-version = "2026.12.01"
+version = "2026.12.04"
 description = "Graphical User Interface for Operational Technology Security Analysis."
 authors = [
     {name = "James Gallagher"},
