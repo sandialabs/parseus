@@ -1,3 +1,13 @@
+# [2026.12.04](https://github.com/sandialabs/parseus/compare/v2026.12.01...v2026.12.04) - 2026-12-04
+
+### 🚜 Refactor
+
+- _(zeek)_ rely on CISA icsnpp-modbus for Modbus logging again [_(75e7eee)_](https://github.com/sandialabs/parseus/commit/75e7eee1ccb59c09a401faeaea521e3f92a86c5e) ([PR 23](https://github.com/sandialabs/parseus/pull/23))
+
+### 🎨 Styling
+
+- _(webapp)_ update the parseus home page and sign-in UI [_(c981a26)_](https://github.com/sandialabs/parseus/commit/c981a26bfc00eaf46be2f3ea2a1e97a11c38ad3a) ([PR 21](https://github.com/sandialabs/parseus/pull/21))
+
 # [2026.12.01](https://github.com/sandialabs/parseus/releases/tag/v2026.12.01) - 2026-12-01
 
 ### 🚀 Features
